@@ -1,0 +1,161 @@
+---
+title: "SIM"
+author: "Ester Grace Olivia S"
+date: "2026-05-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(DBI)
+library(RMySQL)
+library(tidyverse)
+library(scales)
+```
+
+```{r koneksi}
+con <- dbConnect(
+  RMySQL::MySQL(),
+  dbname   = "sakila",
+  host     = "127.0.0.1",
+  port     = 3306,
+  user     = "root",
+  password = "0724"
+)
+```
+
+```{r ambil-data}
+# Revenue per kategori genre
+df_revenue <- dbGetQuery(con, "
+  SELECT 
+    c.name AS kategori,
+    COUNT(r.rental_id) AS total_rental,
+    SUM(p.amount) AS total_revenue
+  FROM category c
+  JOIN film_category fc ON c.category_id = fc.category_id
+  JOIN film f ON fc.film_id = f.film_id
+  JOIN inventory i ON f.film_id = i.film_id
+  JOIN rental r ON i.inventory_id = r.inventory_id
+  JOIN payment p ON r.rental_id = p.rental_id
+  GROUP BY c.name
+  ORDER BY total_revenue DESC
+")
+
+# Tren rental per bulan
+df_tren <- dbGetQuery(con, "
+  SELECT 
+    DATE_FORMAT(rental_date, '%Y-%m') AS bulan,
+    COUNT(rental_id) AS total_rental
+  FROM rental
+  GROUP BY bulan
+  ORDER BY bulan
+")
+
+# Top 10 film terpopuler
+df_film <- dbGetQuery(con, "
+  SELECT 
+    f.title AS judul_film,
+    c.name AS kategori,
+    COUNT(r.rental_id) AS total_disewa
+  FROM film f
+  JOIN film_category fc ON f.film_id = fc.film_id
+  JOIN category c ON fc.category_id = c.category_id
+  JOIN inventory i ON f.film_id = i.film_id
+  JOIN rental r ON i.inventory_id = r.inventory_id
+  GROUP BY f.title, c.name
+  ORDER BY total_disewa DESC
+  LIMIT 10
+")
+
+dbDisconnect(con)
+```
+
+## 1. Deskripsi Insight
+
+Analisis ini bertujuan menjawab pertanyaan: **Genre film apa yang paling menghasilkan revenue dan paling banyak disewa di database Sakila?**
+
+Data yang digunakan berasal dari database **Sakila**, simulasi sistem penyewaan film. Variabel yang dianalisis meliputi:
+
+- Kategori/genre film
+- Jumlah penyewaan (`total_rental`)
+- Total pendapatan (`total_revenue`)
+
+Data diambil dari tabel `payment`, `rental`, `film`, dan `category`.
+
+## 2. Visualisasi & Analisis Data
+
+### 2.1 Revenue per Kategori Genre
+
+```{r viz-revenue, fig.width=9, fig.height=5}
+df_revenue %>%
+  mutate(kategori = fct_reorder(kategori, total_revenue)) %>%
+  ggplot(aes(x = kategori, y = total_revenue, fill = total_revenue)) +
+  geom_col(show.legend = FALSE) +
+  geom_text(aes(label = dollar(total_revenue, prefix = "$")),
+            hjust = -0.1, size = 3.2) +
+  coord_flip() +
+  scale_y_continuous(labels = dollar_format(), 
+                     expand = expansion(mult = c(0, 0.15))) +
+  scale_fill_gradient(low = "#aed6f1", high = "#1a5276") +
+  labs(
+    title = "Total Revenue per Kategori Genre Film",
+    subtitle = "Database Sakila — semua periode",
+    x = "Kategori Genre",
+    y = "Total Revenue (USD)"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+**Interpretasi:** Genre dengan revenue tertinggi mencerminkan preferensi pelanggan paling kuat. Toko film sebaiknya memprioritaskan stok pada genre-genre teratas untuk memaksimalkan pendapatan.
+
+### 2.2 Tren Jumlah Penyewaan per Bulan
+
+```{r viz-tren, fig.width=10, fig.height=4}
+df_tren %>%
+  mutate(bulan = as.Date(paste0(bulan, "-01"))) %>%
+  ggplot(aes(x = bulan, y = total_rental)) +
+  geom_line(color = "#2980b9", linewidth = 1.2) +
+  geom_point(color = "#1a5276", size = 2.5) +
+  scale_x_date(date_labels = "%b %Y", date_breaks = "1 month") +
+  scale_y_continuous(labels = comma) +
+  labs(
+    title = "Tren Jumlah Penyewaan Film per Bulan",
+    x = "Bulan",
+    y = "Jumlah Rental"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+**Interpretasi:** Grafik tren menunjukkan pola musiman penyewaan film. Bulan dengan puncak penyewaan dapat dimanfaatkan sebagai momen promosi atau penambahan stok film.
+
+### 2.3 Top 10 Film Paling Banyak Disewa
+
+```{r viz-film, fig.width=9, fig.height=5}
+df_film %>%
+  mutate(judul_film = fct_reorder(judul_film, total_disewa)) %>%
+  ggplot(aes(x = judul_film, y = total_disewa, fill = kategori)) +
+  geom_col() +
+  geom_text(aes(label = total_disewa), hjust = -0.2, size = 3.2) +
+  coord_flip() +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+  labs(
+    title = "Top 10 Film Paling Banyak Disewa",
+    x = "Judul Film",
+    y = "Jumlah Disewa",
+    fill = "Genre"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+**Interpretasi:** Film-film di daftar ini adalah aset paling produktif toko. Menjaga ketersediaan stok film-film ini sangat penting untuk menjaga kepuasan pelanggan dan revenue.
+
+## 3. Kesimpulan
+
+Dari analisis data Sakila, diperoleh beberapa temuan utama:
+
+1. **Genre paling menguntungkan** — genre teratas berkontribusi paling besar terhadap total pendapatan toko, sehingga perlu diprioritaskan dalam pengelolaan stok.
+2. **Pola musiman** — terdapat periode tertentu dengan lonjakan penyewaan yang signifikan, yang dapat dimanfaatkan sebagai momen promosi.
+3. **Film-film terpopuler** — terkonsentrasi pada beberapa genre dominan, menunjukkan preferensi pelanggan yang konsisten.
+
+> *Rekomendasi bisnis: Fokuskan penambahan inventori pada genre dan judul film dengan performa tertinggi, terutama menjelang periode puncak penyewaan.*
